@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>캐릭터 스크래치 퀴즈!</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 친근한 한글 폰트 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@500;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Jua', 'Noto Sans KR', sans-serif;
+            background: linear-gradient(135deg, #FEF3C7 0%, #DBEAFE 50%, #FCE7F3 100%);
+            min-height: 100vh;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* 스크래치 영역 터치 및 드래그 제어 */
+        #scratchCanvas {
+            touch-action: none;
+            cursor: crosshair;
+            transition: opacity 0.55s ease-out, transform 0.55s ease-out;
+        }
+
+        #scratchCanvas.revealed {
+            opacity: 0;
+            pointer-events: none;
+            transform: scale(1.04);
+        }
+
+        #scratchCanvas.locked {
+            cursor: not-allowed;
+        }
+
+        /* 스크래치 파티클 캔버스 */
+        #particleCanvas {
+            pointer-events: none;
+        }
+
+        /* 보기 버튼 애니메이션 */
+        .choice-btn {
+            transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.2s ease;
+        }
+        .choice-btn:hover:not(:disabled) {
+            transform: translateY(-2px);
+        }
+        .choice-btn:active:not(:disabled) {
+            transform: scale(0.97);
+        }
+
+        /* 흔들림 & 팝 애니메이션 */
+        @keyframes popIn {
+            0% { transform: scale(0.85); opacity: 0; }
+            65% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .pop-in {
+            animation: popIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+            50% { box-shadow: 0 0 0 8px rgba(244, 63, 94, 0); }
+        }
+        .scratching-active {
+            animation: pulseGlow 0.6s infinite;
+        }
+
+        /* 커스텀 스크롤 방지용 */
+        .no-scroll {
+            overscroll-behavior: contain;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center p-3 sm:p-5 text-slate-800">
+
+    <!-- 전체 게임 카드 -->
+    <div class="w-full max-w-lg bg-white/95 backdrop-blur-md rounded-[2rem] shadow-2xl border-4 border-white overflow-hidden">
+
+        <!-- 상단 헤더 -->
+        <header class="bg-gradient-to-r from-amber-300 via-pink-300 to-sky-300 px-5 py-3.5 flex items-center justify-between border-b-4 border-white">
+            <div class="flex items-center gap-2">
+                <span class="text-2xl sm:text-3xl">🎟️</span>
+                <h1 class="text-xl sm:text-2xl text-slate-900 tracking-wide">캐릭터 스크래치 퀴즈</h1>
+            </div>
+            <div class="flex items-center gap-2">
+                <span id="scoreBadge" class="bg-white/90 text-rose-500 px-3 py-1 rounded-full text-sm sm:text-base shadow-sm border border-rose-100">
+                    점수 0
+                </span>
+                <span id="roundBadge" class="bg-white/90 text-sky-600 px-3 py-1 rounded-full text-sm sm:text-base shadow-sm border border-sky-100">
+                    1 / 10
+                </span>
+            </div>
+        </header>
+
+        <!-- 라운드 진행 바 -->
+        <div class="w-full h-2.5 bg-slate-100">
+            <div id="roundProgress" class="h-full bg-gradient-to-r from-amber-400 via-rose-400 to-sky-400 transition-all duration-300 rounded-r-full" style="width: 10%;"></div>
+        </div>
+
+        <!-- 메인 게임 영역 -->
+        <main id="gameScreen" class="p-4 sm:p-5">
+
+            <!-- 문제 번호 상단 표시 -->
+            <div class="flex items-center justify-between mb-3 px-1">
+                <span id="questionTitle" class="text-xl sm:text-2xl text-slate-800 tracking-wide">문제 1</span>
+                <span id="questionIdBadge" class="bg-slate-100 text-slate-500 border border-slate-200 px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-mono">#id</span>
+            </div>
+
+            <!-- 스크래치 상태 패널 (남은 기회 + 1초 타이머 게이지) -->
+            <div class="bg-slate-50 border-2 border-slate-200 rounded-2xl p-3 mb-4 flex flex-col gap-2.5">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="text-sm sm:text-base text-slate-600">남은 기회</span>
+                        <div id="chancesDots" class="flex items-center gap-1.5">
+                            <!-- JS 동적 렌더링: ● ● ● -->
+                        </div>
+                        <span id="chancesText" class="text-sm sm:text-base text-rose-500 font-bold ml-1">3 / 3</span>
+                    </div>
+
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs sm:text-sm text-slate-500">남은 시간</span>
+                        <span id="timerNumber" class="text-base sm:text-lg text-sky-600 w-12 text-right tabular-nums">1.0초</span>
+                    </div>
+                </div>
+
+                <!-- 1.0초 실시간 타이머 게이지 바 -->
+                <div class="w-full h-3.5 bg-slate-200 rounded-full overflow-hidden p-0.5 shadow-inner">
+                    <div id="timerBar" class="h-full w-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 rounded-full transition-none"></div>
+                </div>
+            </div>
+
+            <!-- 스크래치 카드 스테이지 (정사각형 반응형) -->
+            <div id="stageWrap" class="relative w-full aspect-square max-w-[340px] mx-auto rounded-3xl overflow-hidden shadow-lg border-4 border-slate-200 bg-white mb-4 no-scroll">
+                
+                <!-- 1층: 숨겨진 캐릭터 SVG (초기에는 안전하게 숨김) -->
+                <div id="characterLayer" style="visibility: hidden; opacity: 0; transition: none;" class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-slate-50 to-white">
+                    <!-- JS로 캐릭터 SVG 삽입 -->
+                </div>
+
+                <!-- 2층: 은색/홀로그램 스크래치 캔버스 -->
+                <canvas id="scratchCanvas" class="absolute inset-0 w-full h-full z-10"></canvas>
+
+                <!-- 3층: 반짝이 별가루 파티클 캔버스 -->
+                <canvas id="particleCanvas" class="absolute inset-0 w-full h-full z-20"></canvas>
+
+                <!-- 기회 소진 잠금 배지 (코팅은 유지하면서 상단/하단에 살짝 안내) -->
+                <div id="lockedBanner" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-30 bg-slate-900/85 text-white px-4 py-1.5 rounded-full text-sm sm:text-base shadow-lg whitespace-nowrap pop-in">
+                    기회 끝! 보기에서 정답을 골라요 👇
+                </div>
+
+                <!-- 정답 공개 후 피드백 배지 -->
+                <div id="resultBanner" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-30 px-5 py-1.5 rounded-full text-base sm:text-lg shadow-lg whitespace-nowrap pop-in border-2"></div>
+            </div>
+
+            <!-- 안내 한 줄 -->
+            <p id="statusHint" class="text-center text-sm sm:text-base text-slate-500 mb-3">
+                은색 부분을 <span class="text-rose-500">1초 동안</span> 긁어서 캐릭터를 확인하세요!
+            </p>
+
+            <!-- 5개 보기 버튼 영역 -->
+            <div id="choicesGrid" class="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5 mb-3">
+                <!-- JS 동적 생성 (5개 보기) -->
+            </div>
+
+            <!-- 다음 문제 버튼 (정답 선택 후 표시) -->
+            <button id="nextBtn" onclick="nextQuestion()" class="hidden w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-600 hover:to-indigo-600 text-white text-xl shadow-lg active:scale-95 transition pop-in">
+                다음 문제로 ➡️
+            </button>
+        </main>
+
+        <!-- 최종 결과 화면 -->
+        <section id="resultScreen" class="hidden p-6 sm:p-8 text-center pop-in">
+            <div id="finalEmoji" class="text-7xl mb-3">🏆</div>
+            <h2 id="finalTitle" class="text-3xl sm:text-4xl text-slate-800 mb-2">게임 끝!</h2>
+            <div id="finalScoreBadge" class="inline-block bg-amber-100 text-amber-700 border-2 border-amber-300 px-6 py-2 rounded-full text-2xl sm:text-3xl mb-4">
+                10문제 중 0문제 정답!
+            </div>
+            <p id="finalComment" class="text-slate-600 text-base sm:text-lg mb-6"></p>
+
+            <button onclick="restartGame()" class="w-full max-w-xs mx-auto py-4 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-500 hover:to-teal-600 text-white text-xl shadow-lg active:scale-95 transition">
+                🔄 다시 도전하기
+            </button>
+        </section>
+
+    </div>
+
+    <script>
+        /* =========================================================
+           1. 유명 캐릭터 + 티니핑 실제 인터넷 이미지 URL 데이터
+              (핫링크/로드 실패 대비 다중 URL 폴백 지원)
+        ========================================================= */
+        const CHARACTERS = [
+            {
+                id: 'pikachu',
+                name: '피카츄',
+                bg: '#FFFBEB',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/25.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/025.png',
+                    'https://upload.wikimedia.org/wikipedia/en/a/a6/Pok%C3%A9mon_Pikachu_art.png'
+                ]
+            },
+            {
+                id: 'doraemon',
+                name: '도라에몽',
+                bg: '#EFF6FF',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/b/bd/Doraemon_character.png',
+                    'https://static.wikia.nocookie.net/doraemon/images/e/e5/Doraemon_2005.png',
+                    'https://upload.wikimedia.org/wikipedia/ko/b/bd/Doraemon_character.png'
+                ]
+            },
+            {
+                id: 'mickey',
+                name: '미키마우스',
+                bg: '#FEF2F2',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/d/d4/Mickey_Mouse.png',
+                    'https://static.wikia.nocookie.net/disney/images/9/99/Mickey_Mouse_Disney_3.jpeg'
+                ]
+            },
+            {
+                id: 'hellokitty',
+                name: '헬로키티',
+                bg: '#FDF2F8',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/0/05/Hello_kitty_character_portrait.png',
+                    'https://static.wikia.nocookie.net/hellokitty/images/c/c8/Sanrio_Characters_Hello_Kitty_Image008.png'
+                ]
+            },
+            {
+                id: 'spongebob',
+                name: '스폰지밥',
+                bg: '#FEFCE8',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/thumb/3/3b/SpongeBob_SquarePants_character.svg/440px-SpongeBob_SquarePants_character.svg.png',
+                    'https://static.wikia.nocookie.net/spongebob/images/d/d7/SpongeBob_stock_art.png'
+                ]
+            },
+            {
+                id: 'minion',
+                name: '미니언',
+                bg: '#E0F2FE',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/7/7d/Minions_characters.png',
+                    'https://www.pngall.com/wp-content/uploads/2016/06/Minion-PNG-File.png',
+                    'https://purepng.com/public/uploads/large/purepng.com-minionminiondespicable-mefilmcharacter-1701528640717k759p.png'
+                ]
+            },
+            {
+                id: 'pororo',
+                name: '뽀로로',
+                bg: '#E0F2FE',
+                images: [
+                    'https://www.pngplay.com/wp-content/uploads/12/Pororo-The-Little-Penguin-PNG-Clipart-Background.png',
+                    'https://upload.wikimedia.org/wikipedia/en/9/9d/Pororo_the_Little_Penguin.png',
+                    'https://icon2.cleanpng.com/20180614/wyj/kisspng-pororo-the-little-penguin-crong-petty-eddy-5b22e8a0e682a4.8965219815290144329442.jpg'
+                ]
+            },
+            {
+                id: 'creeper',
+                name: '크리퍼',
+                bg: '#DCFCE7',
+                images: [
+                    'https://www.pngall.com/wp-content/uploads/13/Minecraft-Creeper-PNG-Pic.png',
+                    'https://purepng.com/public/uploads/large/purepng.com-minecraft-creeperminecraftcreepermob-1701528604921s76n9.png',
+                    'https://upload.wikimedia.org/wikipedia/en/b/b7/Creeper_Minecraft.png'
+                ]
+            },
+            {
+                id: 'amongus',
+                name: '어몽어스',
+                bg: '#F1F5F9',
+                images: [
+                    'https://static.wikia.nocookie.net/among-us-wiki/images/3/31/Red.png',
+                    'https://upload.wikimedia.org/wikipedia/en/9/9a/Among_Us_cover_art.jpg'
+                ]
+            },
+            {
+                id: 'shinchan',
+                name: '짱구',
+                bg: '#FEF3C7',
+                images: [
+                    'https://www.pngplay.com/wp-content/uploads/12/Shinchan-PNG-Photos.png',
+                    'https://www.pngall.com/wp-content/uploads/13/Shinchan-PNG-Images.png',
+                    'https://upload.wikimedia.org/wikipedia/en/8/8d/Crayon_Shin-chan_vol_1.jpg'
+                ]
+            },
+            {
+                id: 'pooh',
+                name: '곰돌이 푸',
+                bg: '#FEF9C3',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/1/10/Winniethepooh.png',
+                    'https://static.wikia.nocookie.net/disney/images/5/53/Profile_-_Winnie_the_Pooh.jpeg'
+                ]
+            },
+            {
+                id: 'totoro',
+                name: '토토로',
+                bg: '#ECFDF5',
+                images: [
+                    'https://upload.wikimedia.org/wikipedia/en/0/02/My_Neighbor_Totoro_-_Tonari_no_Totoro_%28Movie_Poster%29.jpg',
+                    'https://static.wikia.nocookie.net/studio-ghibli/images/d/df/Totoro_in_the_rain.png'
+                ]
+            },
+            {
+                id: 'ryan',
+                name: '라이언',
+                bg: '#FFFBEB',
+                images: [
+                    'https://www.pngplay.com/wp-content/uploads/12/Kakao-Friends-Ryan-PNG-Free-File-Download.png',
+                    'https://t1.kakaocdn.net/friends/prod/product/20230719152950924_8809922503659_AW_00.jpg',
+                    'https://upload.wikimedia.org/wikipedia/ko/3/30/Kakao_Friends_Ryan.png'
+                ]
+            },
+            {
+                id: 'muzi',
+                name: '무지',
+                bg: '#FEFCE8',
+                images: [
+                    'https://t1.kakaocdn.net/friends/prod/product/20220923163751789_8809814925781_AW_00.jpg',
+                    'https://www.pngplay.com/wp-content/uploads/12/Kakao-Friends-Muzi-PNG-Clipart-Background.png'
+                ]
+            },
+            /* --- 티니핑 계열 캐릭터 10종 --- */
+            {
+                id: 'hachuping',
+                name: '하츄핑',
+                group: 'teenieping',
+                bg: '#FDF2F8',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/6/67/Heartsping_S1.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/4/45/Heartsping_S4.png'
+                ]
+            },
+            {
+                id: 'baroping',
+                name: '바로핑',
+                group: 'teenieping',
+                bg: '#EFF6FF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/2/23/Dadaping.png/revision/latest/scale-to-width-down/400',
+                    'https://namu.wiki/i/0l_5o4d4y7F9X7n9l2X0z4u0_x_dummy_bypass',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/2/23/Dadaping.png&output=png'
+                ]
+            },
+            {
+                id: 'ajaping',
+                name: '아자핑',
+                group: 'teenieping',
+                bg: '#FEFCE8',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/c/c8/Gogoping.png/revision/latest/scale-to-width-down/400',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/c/c8/Gogoping.png&output=png'
+                ]
+            },
+            {
+                id: 'chachaping',
+                name: '차차핑',
+                group: 'teenieping',
+                bg: '#ECFDF5',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/5/59/Chachaping.png/revision/latest/scale-to-width-down/400',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/5/59/Chachaping.png&output=png'
+                ]
+            },
+            {
+                id: 'lalaping',
+                name: '라라핑',
+                group: 'teenieping',
+                bg: '#F5F3FF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/a/a7/Lalaping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/7/7d/Lalaping_render.png'
+                ]
+            },
+            {
+                id: 'haeping',
+                name: '해핑',
+                group: 'teenieping',
+                bg: '#FFF7ED',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/1/12/Happying.png/revision/latest/scale-to-width-down/400',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/1/12/Happying.png&output=png'
+                ]
+            },
+            {
+                id: 'banggleping',
+                name: '방글핑',
+                group: 'teenieping',
+                bg: '#ECFEFF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/b/b7/Teeheeping.png/revision/latest/scale-to-width-down/400',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/b/b7/Teeheeping.png&output=png'
+                ]
+            },
+            {
+                id: 'mideoping',
+                name: '믿어핑',
+                group: 'teenieping',
+                bg: '#EFF6FF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/4/49/Trustping.png/revision/latest/scale-to-width-down/400',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/4/49/Trustping.png&output=png'
+                ]
+            },
+            {
+                id: 'joaping',
+                name: '조아핑',
+                group: 'teenieping',
+                bg: '#FFFBEB',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/3/3e/Joahping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/f/f8/Joahping_render.png'
+                ]
+            },
+            {
+                id: 'haengwoonping',
+                name: '행운핑',
+                group: 'teenieping',
+                bg: '#FDF2F8',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/d/d1/Luckyping.png/revision/latest/scale-to-width-down/400',
+                    'https://wsrv.nl/?url=static.wikia.nocookie.net/catch-teenieping/images/d/d1/Luckyping.png&output=png'
+                ]
+            },
+            {
+                id: 'muzi',
+                name: '무지',
+                bg: '#FEFCE8',
+                images: [
+                    'https://static.wikia.nocookie.net/kakaofriends/images/f/f1/Muzi.png',
+                    'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Yellow_icon.svg/480px-Yellow_icon.svg.png'
+                ]
+            },
+            /* --- 티니핑 계열 캐릭터 10종 --- */
+            {
+                id: 'hachuping',
+                name: '하츄핑',
+                group: 'teenieping',
+                bg: '#FDF2F8',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/6/67/Heartsping_S1.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/4/45/Heartsping_S4.png'
+                ]
+            },
+            {
+                id: 'baroping',
+                name: '바로핑',
+                group: 'teenieping',
+                bg: '#EFF6FF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/2/23/Dadaping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/9/9b/Dadaping_render.png'
+                ]
+            },
+            {
+                id: 'ajaping',
+                name: '아자핑',
+                group: 'teenieping',
+                bg: '#FEFCE8',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/c/c8/Gogoping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/0/0a/Gogoping_render.png'
+                ]
+            },
+            {
+                id: 'chachaping',
+                name: '차차핑',
+                group: 'teenieping',
+                bg: '#ECFDF5',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/5/59/Chachaping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/1/14/Chachaping_render.png'
+                ]
+            },
+            {
+                id: 'lalaping',
+                name: '라라핑',
+                group: 'teenieping',
+                bg: '#F5F3FF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/a/a7/Lalaping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/7/7d/Lalaping_render.png'
+                ]
+            },
+            {
+                id: 'haeping',
+                name: '해핑',
+                group: 'teenieping',
+                bg: '#FFF7ED',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/1/12/Happying.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/5/52/Happying_render.png'
+                ]
+            },
+            {
+                id: 'banggleping',
+                name: '방글핑',
+                group: 'teenieping',
+                bg: '#ECFEFF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/b/b7/Teeheeping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/8/87/Teeheeping_render.png'
+                ]
+            },
+            {
+                id: 'mideoping',
+                name: '믿어핑',
+                group: 'teenieping',
+                bg: '#EFF6FF',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/4/49/Trustping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/d/d3/Trustping_render.png'
+                ]
+            },
+            {
+                id: 'joaping',
+                name: '조아핑',
+                group: 'teenieping',
+                bg: '#FFFBEB',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/3/3e/Joahping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/f/f8/Joahping_render.png'
+                ]
+            },
+            {
+                id: 'haengwoonping',
+                name: '행운핑',
+                group: 'teenieping',
+                bg: '#FDF2F8',
+                images: [
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/d/d1/Luckyping.png',
+                    'https://static.wikia.nocookie.net/catch-teenieping/images/2/2c/Luckyping_render.png'
+                ]
+            },
+            /* --- 포켓몬스터 인기 캐릭터 10종 추가 --- */
+            {
+                id: 'bulbasaur',
+                name: '이상해씨',
+                group: 'pokemon',
+                bg: '#ECFDF5',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/1.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/001.png'
+                ]
+            },
+            {
+                id: 'charmander',
+                name: '파이리',
+                group: 'pokemon',
+                bg: '#FFF7ED',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/4.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/004.png'
+                ]
+            },
+            {
+                id: 'squirtle',
+                name: '꼬부기',
+                group: 'pokemon',
+                bg: '#EFF6FF',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/7.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/007.png'
+                ]
+            },
+            {
+                id: 'eevee',
+                name: '이브이',
+                group: 'pokemon',
+                bg: '#FEF3C7',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/133.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/133.png'
+                ]
+            },
+            {
+                id: 'jigglypuff',
+                name: '푸린',
+                group: 'pokemon',
+                bg: '#FDF2F8',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/39.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/039.png'
+                ]
+            },
+            {
+                id: 'snorlax',
+                name: '잠만보',
+                group: 'pokemon',
+                bg: '#E0F2FE',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/143.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/143.png'
+                ]
+            },
+            {
+                id: 'meowth',
+                name: '나옹',
+                group: 'pokemon',
+                bg: '#FEFCE8',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/52.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/052.png'
+                ]
+            },
+            {
+                id: 'mewtwo',
+                name: '뮤츠',
+                group: 'pokemon',
+                bg: '#F5F3FF',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/150.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/150.png'
+                ]
+            },
+            {
+                id: 'lucario',
+                name: '루카리오',
+                group: 'pokemon',
+                bg: '#EFF6FF',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/448.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/448.png'
+                ]
+            },
+            {
+                id: 'greninja',
+                name: '개굴닌자',
+                group: 'pokemon',
+                bg: '#ECFEFF',
+                images: [
+                    'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/658.png',
+                    'https://assets.pokemon.com/assets/cms2/img/pokedex/full/658.png'
+                ]
+            }
+        ];
+
+        // 각 캐릭터에 고유 숫자 ID(1부터 시작) 자동 부여
+        CHARACTERS.forEach((char, idx) => {
+            char.num = idx + 1;
+        });
+
+        /* =========================================================
+           다중 이미지 URL 자동 전환(폴백) + 프록시 우회 헬퍼 함수
+           (crossOrigin 제거 + 타임아웃 자동 전환으로 안정성 강화)
+        ========================================================= */
+        function createCharacterImageElement(character) {
+            const rawUrls = character.images && character.images.length > 0 ? character.images : [];
+            const urls = [];
+            rawUrls.forEach(url => {
+                // 1순위: 원본 URL 직접 로드
+                urls.push(url);
+                if (url.startsWith('http') && !url.includes('wsrv.nl') && !url.includes('weserv.nl')) {
+                    const cleanUrl = encodeURIComponent(url.replace(/^https?:\/\//, ''));
+                    // 2순위: wsrv.nl 프록시 (핫링크/리퍼러 차단 우회 및 리사이즈 최적화)
+                    urls.push(`https://wsrv.nl/?url=${cleanUrl}&output=png&w=480&we`);
+                    // 3순위: images.weserv.nl 백업 프록시
+                    urls.push(`https://images.weserv.nl/?url=${cleanUrl}&output=png`);
+                }
+            });
+
+            let tryIndex = 0;
+            let loadTimer = null;
+            let isLoaded = false;
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'w-full h-full flex items-center justify-center p-4';
+
+            const img = document.createElement('img');
+            img.alt = '숨겨진 캐릭터';
+            img.className = 'w-full h-full object-contain select-none pointer-events-none drop-shadow-md';
+            img.referrerPolicy = 'no-referrer';
+            img.loading = 'eager';
+            img.decoding = 'async';
+            img.draggable = false;
+
+            const clearLoadTimer = () => {
+                if (loadTimer) {
+                    clearTimeout(loadTimer);
+                    loadTimer = null;
+                }
+            };
+
+            const tryNextUrl = () => {
+                clearLoadTimer();
+                if (isLoaded) return;
+
+                if (tryIndex < urls.length) {
+                    const nextUrl = urls[tryIndex++];
+                    // 한 URL이 너무 느리거나 응답이 없으면 3.5초 후 다음 후보 URL로 자동 전환
+                    loadTimer = setTimeout(() => {
+                        if (!isLoaded) {
+                            tryNextUrl();
+                        }
+                    }, 3500);
+                    img.src = nextUrl;
+                } else {
+                    // 모든 외부 URL이 완전히 차단된 경우 안내 카드 표시 (숫자 ID 포함)
+                    const numLabel = String(character.num).padStart(2, '0');
+                    wrapper.innerHTML = `
+                        <div class="w-full h-full rounded-2xl bg-gradient-to-br from-slate-100 to-slate-200 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center p-4 text-center">
+                            <span class="text-5xl mb-2">🖼️</span>
+                            <p class="text-slate-700 text-base sm:text-lg font-bold">#${numLabel} ${character.name}</p>
+                            <p class="text-slate-400 text-xs mt-1">이미지 서버가 차단되었어요.<br>다음 문제로 넘어가 주세요!</p>
+                        </div>
+                    `;
+                }
+            };
+
+            img.onload = () => {
+                isLoaded = true;
+                clearLoadTimer();
+            };
+
+            img.onerror = tryNextUrl;
+            wrapper.appendChild(img);
+            tryNextUrl();
+
+            return wrapper;
+        }
+
+        /* =========================================================
+           2. 게임 설정 및 상태 변수
+        ========================================================= */
+        const TOTAL_ROUNDS = 10;
+        const MAX_CHANCES = 3;
+        const SCRATCH_TIME_MS = 1000;
+
+        let quizQueue = [];
+        let currentRound = 0;
+        let currentCharacter = null;
+        let score = 0;
+        let chancesLeft = MAX_CHANCES;
+        let isScratching = false;
+        let isRoundEnded = false;
+        let activePointerId = null;
+        let lastPoint = null;
+        let scratchStartTime = 0;
+        let timerRafId = null;
+
+        let particles = [];
+        let particleRafId = null;
+
+        const scratchCanvas = document.getElementById('scratchCanvas');
+        const sCtx = scratchCanvas.getContext('2d');
+        const particleCanvas = document.getElementById('particleCanvas');
+        const pCtx = particleCanvas.getContext('2d');
+
+        function shuffle(arr) {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        /* =========================================================
+           3. 게임 시작 / 재시작 / 라운드 로드
+        ========================================================= */
+        function startGame() {
+            quizQueue = shuffle(CHARACTERS).slice(0, TOTAL_ROUNDS);
+            currentRound = 0;
+            score = 0;
+            document.getElementById('scoreBadge').textContent = `점수 ${score}`;
+            document.getElementById('resultScreen').classList.add('hidden');
+            document.getElementById('gameScreen').classList.remove('hidden');
+            loadRound();
+        }
+
+        function restartGame() {
+            startGame();
+        }
+
+        function loadRound() {
+            cancelTimer();
+            isScratching = false;
+            isRoundEnded = false;
+            activePointerId = null;
+            lastPoint = null;
+            chancesLeft = MAX_CHANCES;
+
+            currentCharacter = quizQueue[currentRound];
+
+            // UI 초기화
+            document.getElementById('questionTitle').textContent = `문제 ${currentRound + 1} / ${TOTAL_ROUNDS}`;
+            document.getElementById('questionIdBadge').textContent = `#${String(currentCharacter.num).padStart(2, '0')}`;
+            document.getElementById('roundBadge').textContent = `${currentRound + 1} / ${TOTAL_ROUNDS}`;
+            document.getElementById('roundProgress').style.width = `${((currentRound + 1) / TOTAL_ROUNDS) * 100}%`;
+            document.getElementById('lockedBanner').classList.add('hidden');
+            document.getElementById('resultBanner').classList.add('hidden');
+            document.getElementById('nextBtn').classList.add('hidden');
+            document.getElementById('statusHint').innerHTML = `은색 부분을 <span class="text-rose-500">1초 동안</span> 긁어서 캐릭터를 확인하세요!`;
+
+            renderChances();
+            resetTimerUI();
+
+            // [오류 해결 1단계] 캐릭터 레이어를 즉시 숨기고 비워서 이전/다음 캐릭터 노출 완벽 차단
+            const charLayer = document.getElementById('characterLayer');
+            charLayer.style.transition = 'none';
+            charLayer.style.visibility = 'hidden';
+            charLayer.style.opacity = '0';
+            charLayer.innerHTML = '';
+
+            // [오류 해결 2단계] 캔버스 전환 효과를 끄고 불투명 은색 코팅을 즉시 덮기
+            scratchCanvas.style.transition = 'none';
+            scratchCanvas.classList.remove('revealed', 'locked', 'scratching-active');
+            resizeAndCoatCanvas();
+
+            // [오류 해결 3단계] 2프레임 대기 후 코팅이 확실히 그려진 다음 캐릭터 이미지 삽입 및 표시
+            const targetChar = currentCharacter;
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    if (currentCharacter !== targetChar) return;
+                    scratchCanvas.style.transition = '';
+                    charLayer.style.backgroundColor = targetChar.bg;
+                    charLayer.innerHTML = '';
+                    charLayer.appendChild(createCharacterImageElement(targetChar));
+                    charLayer.style.visibility = 'visible';
+                    charLayer.style.opacity = '1';
+                });
+            });
+
+            // 5지선다 보기 생성
+            renderChoices();
+        }
+
+        function resizeAndCoatCanvas() {
+            const wrap = document.getElementById('stageWrap');
+            const rect = wrap.getBoundingClientRect();
+            const size = Math.max(240, Math.floor(rect.width));
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+            scratchCanvas.width = size * dpr;
+            scratchCanvas.height = size * dpr;
+            sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            particleCanvas.width = size * dpr;
+            particleCanvas.height = size * dpr;
+            pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            // 완전히 불투명한 은색 + 홀로그램 스크래치 코팅 그리기
+            sCtx.globalCompositeOperation = 'source-over';
+            const grad = sCtx.createLinearGradient(0, 0, size, size);
+            grad.addColorStop(0, '#CBD5E1');
+            grad.addColorStop(0.22, '#F1F5F9');
+            grad.addColorStop(0.42, '#94A3B8');
+            grad.addColorStop(0.62, '#E2E8F0');
+            grad.addColorStop(0.82, '#B4C6D9');
+            grad.addColorStop(1, '#94A3B8');
+            sCtx.fillStyle = grad;
+            sCtx.fillRect(0, 0, size, size);
+
+            // 은은한 홀로그램 무지개 광택
+            const holo = sCtx.createLinearGradient(size, 0, 0, size);
+            holo.addColorStop(0, 'rgba(244, 114, 182, 0.20)');
+            holo.addColorStop(0.35, 'rgba(250, 204, 21, 0.16)');
+            holo.addColorStop(0.65, 'rgba(56, 189, 248, 0.22)');
+            holo.addColorStop(1, 'rgba(167, 139, 250, 0.20)');
+            sCtx.fillStyle = holo;
+            sCtx.fillRect(0, 0, size, size);
+
+            // 복권 느낌의 미세 대각선 패턴
+            sCtx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+            sCtx.lineWidth = 2;
+            for (let x = -size; x < size * 2; x += 22) {
+                sCtx.beginPath();
+                sCtx.moveTo(x, 0);
+                sCtx.lineTo(x + size, size);
+                sCtx.stroke();
+            }
+
+            // 중앙 안내 문구
+            sCtx.fillStyle = '#475569';
+            sCtx.font = 'bold 24px Jua, sans-serif';
+            sCtx.textAlign = 'center';
+            sCtx.textBaseline = 'middle';
+            sCtx.fillText('✨ 여기를 긁어보세요! ✨', size / 2, size / 2 - 12);
+
+            sCtx.fillStyle = '#64748B';
+            sCtx.font = '16px Jua, sans-serif';
+            sCtx.fillText('한 번에 1초 · 총 3번 기회', size / 2, size / 2 + 18);
+        }
+
+        function renderChances() {
+            const dots = document.getElementById('chancesDots');
+            let html = '';
+            for (let i = 0; i < MAX_CHANCES; i++) {
+                const active = i < chancesLeft;
+                html += `<span class="w-3.5 h-3.5 rounded-full inline-block transition-all duration-200 ${active ? 'bg-rose-500 scale-100 shadow-sm' : 'bg-slate-300 scale-75'}"></span>`;
+            }
+            dots.innerHTML = html;
+            document.getElementById('chancesText').textContent = `${chancesLeft} / ${MAX_CHANCES}`;
+        }
+
+        function resetTimerUI() {
+            document.getElementById('timerNumber').textContent = '1.0초';
+            const bar = document.getElementById('timerBar');
+            bar.style.width = chancesLeft > 0 ? '100%' : '0%';
+        }
+
+        function renderChoices() {
+            let distractors = [];
+            if (currentCharacter.group === 'teenieping') {
+                // 정답이 티니핑이면 다른 티니핑에서 최소 3개 우선 선택해 난이도 상승
+                const otherTeeniepings = shuffle(CHARACTERS.filter(c => c.group === 'teenieping' && c.id !== currentCharacter.id)).slice(0, 3);
+                const otherChars = shuffle(CHARACTERS.filter(c => c.group !== 'teenieping' && c.id !== currentCharacter.id)).slice(0, 1);
+                distractors = [...otherTeeniepings, ...otherChars];
+            } else {
+                distractors = shuffle(CHARACTERS.filter(c => c.id !== currentCharacter.id)).slice(0, 4);
+            }
+            const options = shuffle([currentCharacter, ...distractors]);
+
+            const grid = document.getElementById('choicesGrid');
+            grid.innerHTML = options.map((opt, idx) => `
+                <button onclick="selectChoice('${opt.id}', this)"
+                    data-id="${opt.id}"
+                    class="choice-btn ${idx === 4 ? 'sm:col-span-2' : ''} py-3 px-4 rounded-2xl bg-white hover:bg-sky-50 border-2 border-slate-200 hover:border-sky-300 text-slate-800 text-lg sm:text-xl shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+                    <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-500 text-sm flex items-center justify-center">${idx + 1}</span>
+                    <span>${opt.name}</span>
+                </button>
+            `).join('');
+        }
+
+        /* =========================================================
+           6. 스크래치 로직 (정확히 1.0초 타이머 + 3회 제한)
+        ========================================================= */
+        function getPointerPos(e) {
+            const rect = scratchCanvas.getBoundingClientRect();
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        function eraseAt(pos) {
+            const brushRadius = 15; // 원 반경 15px (지름/선 굵기 30px)
+            sCtx.globalCompositeOperation = 'destination-out';
+            sCtx.lineCap = 'round';
+            sCtx.lineJoin = 'round';
+            sCtx.lineWidth = brushRadius * 2; // 30px
+
+            sCtx.beginPath();
+            if (lastPoint) {
+                sCtx.moveTo(lastPoint.x, lastPoint.y);
+                sCtx.lineTo(pos.x, pos.y);
+                sCtx.stroke();
+            } else {
+                sCtx.arc(pos.x, pos.y, brushRadius, 0, Math.PI * 2);
+                sCtx.fill();
+            }
+            lastPoint = pos;
+
+            // 반짝이 별가루 파티클 생성
+            spawnParticles(pos.x, pos.y);
+        }
+
+        function spawnParticles(x, y) {
+            const colors = ['#FDE047', '#F8FAFC', '#7DD3FC', '#F9A8D4', '#CBD5E1'];
+            for (let i = 0; i < 4; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 1 + Math.random() * 2.8;
+                particles.push({
+                    x,
+                    y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed - 0.8,
+                    size: 2.5 + Math.random() * 4,
+                    alpha: 1,
+                    color: colors[Math.floor(Math.random() * colors.length)]
+                });
+            }
+            if (!particleRafId) {
+                particleRafId = requestAnimationFrame(updateParticles);
+            }
+        }
+
+        function updateParticles() {
+            const w = particleCanvas.clientWidth;
+            const h = particleCanvas.clientHeight;
+            pCtx.clearRect(0, 0, w, h);
+
+            particles = particles.filter(p => p.alpha > 0.04);
+            for (const p of particles) {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.08;
+                p.alpha -= 0.045;
+                pCtx.globalAlpha = Math.max(0, p.alpha);
+                pCtx.fillStyle = p.color;
+                pCtx.beginPath();
+                pCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                pCtx.fill();
+            }
+            pCtx.globalAlpha = 1;
+
+            if (particles.length > 0) {
+                particleRafId = requestAnimationFrame(updateParticles);
+            } else {
+                particleRafId = null;
+            }
+        }
+
+        function startScratchTimer() {
+            scratchStartTime = performance.now();
+            const timerBar = document.getElementById('timerBar');
+            const timerNum = document.getElementById('timerNumber');
+
+            function tick(now) {
+                if (!isScratching) return;
+                const elapsed = now - scratchStartTime;
+                const remaining = Math.max(0, SCRATCH_TIME_MS - elapsed);
+                const ratio = remaining / SCRATCH_TIME_MS;
+
+                timerBar.style.width = `${ratio * 100}%`;
+                timerNum.textContent = `${(remaining / 1000).toFixed(1)}초`;
+
+                if (remaining <= 0) {
+                    // 정확히 1초가 끝나는 순간 자동으로 멈추고 1회 차감!
+                    stopScratching();
+                    return;
+                }
+                timerRafId = requestAnimationFrame(tick);
+            }
+            timerRafId = requestAnimationFrame(tick);
+        }
+
+        function cancelTimer() {
+            if (timerRafId) {
+                cancelAnimationFrame(timerRafId);
+                timerRafId = null;
+            }
+        }
+
+        function stopScratching() {
+            if (!isScratching) return;
+            isScratching = false;
+            activePointerId = null;
+            lastPoint = null;
+            cancelTimer();
+
+            scratchCanvas.classList.remove('scratching-active');
+
+            // 1회 기회 차감
+            chancesLeft = Math.max(0, chancesLeft - 1);
+            renderChances();
+
+            if (chancesLeft <= 0) {
+                // 3회 모두 소진 -> 더 이상 긁기 불가
+                scratchCanvas.classList.add('locked');
+                document.getElementById('timerBar').style.width = '0%';
+                document.getElementById('timerNumber').textContent = '0.0초';
+                document.getElementById('lockedBanner').classList.remove('hidden');
+                document.getElementById('statusHint').innerHTML = `기회를 모두 사용했어요! <span class="text-sky-600">정답을 골라주세요.</span>`;
+            } else {
+                // 다음 기회를 위해 1.0초 게이지 복구
+                resetTimerUI();
+                document.getElementById('statusHint').innerHTML = `좋아요! 남은 기회 <span class="text-rose-500">${chancesLeft}번</span> (한 번에 1.0초)`;
+            }
+        }
+
+        // 포인터 이벤트 (마우스 + 터치 완벽 통합)
+        scratchCanvas.addEventListener('pointerdown', (e) => {
+            if (isRoundEnded || chancesLeft <= 0 || isScratching) return;
+            e.preventDefault();
+            activePointerId = e.pointerId;
+            try { scratchCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+            isScratching = true;
+            lastPoint = null;
+            scratchCanvas.classList.add('scratching-active');
+            eraseAt(getPointerPos(e));
+            startScratchTimer();
+        });
+
+        scratchCanvas.addEventListener('pointermove', (e) => {
+            if (!isScratching || e.pointerId !== activePointerId) return;
+            e.preventDefault();
+            eraseAt(getPointerPos(e));
+        });
+
+        function handlePointerEnd(e) {
+            if (!isScratching || e.pointerId !== activePointerId) return;
+            try { scratchCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+            stopScratching();
+        }
+
+        scratchCanvas.addEventListener('pointerup', handlePointerEnd);
+        scratchCanvas.addEventListener('pointercancel', handlePointerEnd);
+
+        /* =========================================================
+           7. 정답 선택, 가림막 공개 & 다음 문제
+        ========================================================= */
+        function selectChoice(selectedId, clickedBtn) {
+            if (isRoundEnded) return;
+            if (isScratching) stopScratching();
+            isRoundEnded = true;
+
+            const isCorrect = selectedId === currentCharacter.id;
+            if (isCorrect) score++;
+
+            // 가림막 전체 시원하게 공개!
+            scratchCanvas.classList.add('revealed');
+            document.getElementById('lockedBanner').classList.add('hidden');
+            document.getElementById('scoreBadge').textContent = `점수 ${score}`;
+
+            // 상단 피드백 배지
+            const banner = document.getElementById('resultBanner');
+            banner.classList.remove('hidden');
+            if (isCorrect) {
+                banner.textContent = `⭕ 정답! ${currentCharacter.name}`;
+                banner.className = 'absolute top-3 left-1/2 -translate-x-1/2 z-30 px-5 py-1.5 rounded-full text-base sm:text-lg shadow-lg whitespace-nowrap pop-in border-2 bg-emerald-500 text-white border-white';
+                document.getElementById('statusHint').innerHTML = `대단해요! <span class="text-emerald-600">${currentCharacter.name}</span> 맞혔어요!`;
+            } else {
+                banner.textContent = `❌ 땡! 정답은 ${currentCharacter.name}`;
+                banner.className = 'absolute top-3 left-1/2 -translate-x-1/2 z-30 px-5 py-1.5 rounded-full text-base sm:text-lg shadow-lg whitespace-nowrap pop-in border-2 bg-rose-500 text-white border-white';
+                document.getElementById('statusHint').innerHTML = `아쉬워요! 정답은 <span class="text-rose-500">${currentCharacter.name}</span>였어요.`;
+            }
+
+            // 보기 버튼 스타일 업데이트
+            const allBtns = document.querySelectorAll('#choicesGrid .choice-btn');
+            allBtns.forEach(btn => {
+                btn.disabled = true;
+                const id = btn.getAttribute('data-id');
+                if (id === currentCharacter.id) {
+                    btn.className = 'choice-btn ' + (btn.classList.contains('sm:col-span-2') ? 'sm:col-span-2 ' : '') + 'py-3 px-4 rounded-2xl bg-emerald-100 border-2 border-emerald-500 text-emerald-800 text-lg sm:text-xl shadow-sm flex items-center justify-center gap-2';
+                } else if (id === selectedId && !isCorrect) {
+                    btn.className = 'choice-btn ' + (btn.classList.contains('sm:col-span-2') ? 'sm:col-span-2 ' : '') + 'py-3 px-4 rounded-2xl bg-rose-100 border-2 border-rose-400 text-rose-700 text-lg sm:text-xl shadow-sm flex items-center justify-center gap-2 line-through opacity-90';
+                } else {
+                    btn.classList.add('opacity-45');
+                }
+            });
+
+            // 다음 문제 / 결과 보기 버튼 표시
+            const nextBtn = document.getElementById('nextBtn');
+            nextBtn.textContent = currentRound === TOTAL_ROUNDS - 1 ? '결과 보기 🏆' : '다음 문제로 ➡️';
+            nextBtn.classList.remove('hidden');
+        }
+
+        function nextQuestion() {
+            if (currentRound < TOTAL_ROUNDS - 1) {
+                currentRound++;
+                loadRound();
+            } else {
+                showFinalResult();
+            }
+        }
+
+        function showFinalResult() {
+            document.getElementById('gameScreen').classList.add('hidden');
+            document.getElementById('resultScreen').classList.remove('hidden');
+            document.getElementById('roundBadge').textContent = '완료!';
+
+            document.getElementById('finalScoreBadge').textContent = `${TOTAL_ROUNDS}문제 중 ${score}문제 정답!`;
+
+            const emoji = document.getElementById('finalEmoji');
+            const title = document.getElementById('finalTitle');
+            const comment = document.getElementById('finalComment');
+
+            if (score === TOTAL_ROUNDS) {
+                emoji.textContent = '👑';
+                title.textContent = '완벽해요! 만점!';
+                comment.textContent = '조금만 긁어도 다 알아보는 진짜 캐릭터 박사님이에요!';
+            } else if (score >= 7) {
+                emoji.textContent = '🎉';
+                title.textContent = '우와, 정말 잘했어요!';
+                comment.textContent = '눈썰미가 엄청나네요! 다음엔 만점에 도전해 보세요!';
+            } else if (score >= 4) {
+                emoji.textContent = '😊';
+                title.textContent = '꽤 많이 맞혔어요!';
+                comment.textContent = '캐릭터의 색깔이나 눈·귀 부분을 긁으면 더 쉽게 찾을 수 있어요!';
+            } else {
+                emoji.textContent = '💪';
+                title.textContent = '다시 도전해 볼까요?';
+                comment.textContent = '한 번 더 긁어보면 분명 다 맞힐 수 있을 거예요!';
+            }
+        }
+
+        // 게임 시작
+        window.addEventListener('load', startGame);
+    </script>
+</body>
+</html>
